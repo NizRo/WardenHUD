@@ -43,11 +43,13 @@ import net.minecraft.world.entity.Pose;
 import net.minecraft.world.entity.monster.warden.Warden;
 import net.minecraft.world.item.BlockItem;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
 import net.minecraft.world.level.ClipBlockStateContext;
 import net.minecraft.world.level.biome.Biomes;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.ChestBlock;
 import net.minecraft.world.level.block.EnderChestBlock;
+import net.minecraft.world.level.block.MultifaceBlock;
 import net.minecraft.world.level.block.SculkShriekerBlock;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.properties.ChestType;
@@ -126,8 +128,7 @@ public class DeepDarkHud implements ClientModInitializer {
                 "sensor_linked", "Связан с крикунами: %d (призывают: %d)",
                 "shrieker_info", "Связанных сенсоров: %d",
                 "shrieker_summon", ", призывает Вардена", "shrieker_nosummon", ", без призыва",
-                "sonic_in", "Звуковой удар: В ЗОНЕ", "sonic_out", "Вне зоны звукового удара",
-                "lmb", "ЛКМ", "rmb", "ПКМ");
+                "sonic_in", "В зоне");
 
         private static final Map<String, String> EN = pairs(
                 "warden", "Warden", "on", "ON", "off", "OFF",
@@ -138,8 +139,7 @@ public class DeepDarkHud implements ClientModInitializer {
                 "sensor_linked", "Linked shriekers: %d (summon: %d)",
                 "shrieker_info", "Linked sensors: %d",
                 "shrieker_summon", ", summons a Warden", "shrieker_nosummon", ", no summon",
-                "sonic_in", "Sonic boom: IN RANGE", "sonic_out", "Outside sonic boom range",
-                "lmb", "LMB", "rmb", "RMB");
+                "sonic_in", "In range");
 
         static String t(String key) {
             return ("en".equals(Config.language) ? EN : RU).getOrDefault(key, key);
@@ -355,8 +355,28 @@ public class DeepDarkHud implements ClientModInitializer {
         return false;
     }
 
-    private static String mark(boolean danger) {
-        return danger ? "\u00a7c\u00a7l!" : "\u00a7a\u00a7l\u2714";
+    /* Услышит ли шум в точке pos сенсор (в своём радиусе) или Варден рядом. Крикуны тут не важны. */
+    private boolean heardByAny(Minecraft mc, BlockPos pos) {
+        for (Entity e : mc.level.entitiesForRendering()) {
+            if (e.getType() == EntityType.WARDEN && e.blockPosition().distSqr(pos) <= 256) return true;
+        }
+        for (BlockPos sensor : sensors) {
+            BlockState s = mc.level.getBlockState(sensor);
+            if (!isSensor(s)) continue;
+            int r = s.is(Blocks.CALIBRATED_SCULK_SENSOR) ? 16 : 8;
+            if (sensor.distSqr(pos) <= r * r) return true;
+        }
+        return false;
+    }
+
+    /* Шерсть беззвучна, но прицепленная к ней скалковая жила отвалится вместе с ней и пошумит. */
+    private boolean veinNoisy(Minecraft mc, BlockPos pos) {
+        for (Direction d : Direction.values()) {
+            BlockPos vein = pos.relative(d);
+            BlockState n = mc.level.getBlockState(vein);
+            if (n.is(Blocks.SCULK_VEIN) && MultifaceBlock.hasFace(n, d.getOpposite()) && heardByAny(mc, vein)) return true;
+        }
+        return false;
     }
 
     private static Line icon(boolean danger) {
@@ -415,14 +435,17 @@ public class DeepDarkHud implements ClientModInitializer {
         BlockState state = mc.level.getBlockState(pos);
         ItemStack held = mc.player.getMainHandItem();
         boolean tool = held.is(ItemTags.PICKAXES) || held.is(ItemTags.AXES)
-                || held.is(ItemTags.SHOVELS) || held.is(ItemTags.HOES);
+                || held.is(ItemTags.SHOVELS) || held.is(ItemTags.HOES) || held.is(Items.SHEARS);
+        boolean chest = state.getBlock() instanceof ChestBlock || state.getBlock() instanceof EnderChestBlock;
         boolean attacking = (attackTicks > 0 && pos.equals(attacked))
                 || (mc.screen == null && mc.options.keyAttack.isDown());
 
-        /* brk: ломание (ЛКМ), use: открыть сундук или поставить блок (ПКМ). true значит опасно. */
+        /* brk: ломание, use: открыть сундук или поставить блок. true значит опасно. */
+        /* С инструментом в руке на сундуке показываем только «можно ли открыть». */
         Boolean brk = null, use = null;
-        if ((attacking || tool) && state.getDestroySpeed(mc.level, pos) >= 0)
-            brk = !state.is(BlockTags.DAMPENS_VIBRATIONS) && dangerous(mc, pos, true);
+        if ((attacking || (tool && !chest)) && state.getDestroySpeed(mc.level, pos) >= 0) {
+            brk = state.is(BlockTags.DAMPENS_VIBRATIONS) ? veinNoisy(mc, pos) : dangerous(mc, pos, true);
+        }
         if (!attacking) {
             if (state.getBlock() instanceof ChestBlock) {
                 boolean bad = ChestBlock.isChestBlockedAt(mc.level, pos) || dangerous(mc, pos, false);
@@ -440,9 +463,7 @@ public class DeepDarkHud implements ClientModInitializer {
                 use = dangerous(mc, place, false);
             }
         }
-        if (brk != null && use != null) {
-            out.add(new Line("\u00a77" + Lang.t("lmb") + " " + mark(brk) + "   \u00a77" + Lang.t("rmb") + " " + mark(use), GRAY));
-        } else if (brk != null) {
+        if (brk != null) {
             out.add(icon(brk));
         } else if (use != null) {
             out.add(icon(use));
@@ -524,9 +545,8 @@ public class DeepDarkHud implements ClientModInitializer {
         if (Config.wardenIcons) {
             if (wardenRed > 0) {
                 shown.add(new Line(wardenText(wardenRed), RED));
-                shown.add(wardenSonic > 0
-                        ? new Line("\u00a7l! " + Lang.t("sonic_in") + (wardenSonic > 1 ? " x" + wardenSonic : ""), RED)
-                        : new Line("\u00a7l\u2714 " + Lang.t("sonic_out"), GREEN));
+                if (wardenSonic > 0) shown.add(new Line("\u00a7l! " + Lang.t("sonic_in")
+                        + (wardenSonic > 1 ? " x" + wardenSonic : ""), RED));
             }
             if (wardenYellow > 0) shown.add(new Line(wardenText(wardenYellow), YELLOW));
         }
