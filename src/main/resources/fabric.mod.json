@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "id": "deepdarkhud",
-  "version": "1.3.0",
+  "version": "1.3.2",
   "name": "Deep Dark HUD",
   "description": "Shows whether sculk will hear you. Works only in the Deep Dark.",
   "environment": "client",
