@@ -3,9 +3,15 @@ package dev.deepdarkhud;
 import com.mojang.blaze3d.platform.InputConstants;
 import com.terraformersmc.modmenu.api.ConfigScreenFactory;
 import com.terraformersmc.modmenu.api.ModMenuApi;
+import com.google.gson.JsonElement;
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
 import java.io.IOException;
+import java.io.InputStream;
+import java.io.InputStreamReader;
 import java.io.Reader;
 import java.io.Writer;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -111,38 +117,27 @@ public class DeepDarkHud implements ClientModInitializer {
         }
     }
 
-    /* ---------- Язык мода (не зависит от языка игры) ---------- */
+    /* ---------- Язык мода: тексты лежат в assets/deepdarkhud/lang/*.json ---------- */
     static final class Lang {
-        private static Map<String, String> pairs(String... kv) {
+        private static final Map<String, Map<String, String>> CACHE = new HashMap<>();
+
+        private static Map<String, String> load(String code) {
             Map<String, String> m = new HashMap<>();
-            for (int i = 0; i + 1 < kv.length; i += 2) m.put(kv[i], kv[i + 1]);
+            String file = "/assets/deepdarkhud/lang/" + ("en".equals(code) ? "en_us" : "ru_ru") + ".json";
+            try (InputStream in = DeepDarkHud.class.getResourceAsStream(file)) {
+                if (in != null) {
+                    JsonObject o = JsonParser.parseReader(new InputStreamReader(in, StandardCharsets.UTF_8)).getAsJsonObject();
+                    for (Map.Entry<String, JsonElement> e : o.entrySet()) m.put(e.getKey(), e.getValue().getAsString());
+                }
+            } catch (IOException | RuntimeException e) {
+                /* Файла нет или он повреждён: вместо текста будет виден ключ. */
+            }
             return m;
         }
 
-        private static final Map<String, String> RU = pairs(
-                "warden", "Варден", "on", "ВКЛ", "off", "ВЫКЛ",
-                "opt_mod", "Мод", "opt_warden", "Значки Вардена", "opt_shrieker", "Метка над крикуном",
-                "opt_sensor", "Подсказки сенсора и крикуна", "opt_lang", "Язык", "lang_name", "Русский",
-                "done", "Готово", "toast_on", "Deep Dark HUD: ВКЛ", "toast_off", "Deep Dark HUD: ВЫКЛ",
-                "sensor_free", "Сенсор не связан с крикунами",
-                "sensor_linked", "Связан с крикунами: %d (призывают: %d)",
-                "shrieker_info", "Связанных сенсоров: %d",
-                "shrieker_summon", ", призывает Вардена", "shrieker_nosummon", ", без призыва",
-                "sonic_in", "В зоне");
-
-        private static final Map<String, String> EN = pairs(
-                "warden", "Warden", "on", "ON", "off", "OFF",
-                "opt_mod", "Mod", "opt_warden", "Warden icons", "opt_shrieker", "Shrieker marker",
-                "opt_sensor", "Sensor and shrieker info", "opt_lang", "Language", "lang_name", "English",
-                "done", "Done", "toast_on", "Deep Dark HUD: ON", "toast_off", "Deep Dark HUD: OFF",
-                "sensor_free", "Sensor is not linked to any shrieker",
-                "sensor_linked", "Linked shriekers: %d (summon: %d)",
-                "shrieker_info", "Linked sensors: %d",
-                "shrieker_summon", ", summons a Warden", "shrieker_nosummon", ", no summon",
-                "sonic_in", "In range");
-
         static String t(String key) {
-            return ("en".equals(Config.language) ? EN : RU).getOrDefault(key, key);
+            String code = "en".equals(Config.language) ? "en" : "ru";
+            return CACHE.computeIfAbsent(code, Lang::load).getOrDefault("deepdarkhud." + key, key);
         }
     }
 
