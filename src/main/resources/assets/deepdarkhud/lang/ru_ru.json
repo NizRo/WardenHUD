@@ -1,4 +1,22 @@
 {
   "key.category.deepdarkhud.main": "Deep Dark HUD",
-  "key.deepdarkhud.toggle": "Включить/выключить Deep Dark HUD"
+  "key.deepdarkhud.toggle": "Включить/выключить Deep Dark HUD",
+  "deepdarkhud.warden": "Варден",
+  "deepdarkhud.sonic_in": "В зоне",
+  "deepdarkhud.on": "ВКЛ",
+  "deepdarkhud.off": "ВЫКЛ",
+  "deepdarkhud.toast_on": "Deep Dark HUD: ВКЛ",
+  "deepdarkhud.toast_off": "Deep Dark HUD: ВЫКЛ",
+  "deepdarkhud.opt_mod": "Мод",
+  "deepdarkhud.opt_warden": "Значки Вардена",
+  "deepdarkhud.opt_shrieker": "Метка над крикуном",
+  "deepdarkhud.opt_sensor": "Подсказки сенсора и крикуна",
+  "deepdarkhud.opt_lang": "Язык",
+  "deepdarkhud.lang_name": "Русский",
+  "deepdarkhud.done": "Готово",
+  "deepdarkhud.sensor_free": "Сенсор не связан с крикунами",
+  "deepdarkhud.sensor_linked": "Связан с крикунами: %d (призывают: %d)",
+  "deepdarkhud.shrieker_info": "Связанных сенсоров: %d",
+  "deepdarkhud.shrieker_summon": ", призывает Вардена",
+  "deepdarkhud.shrieker_nosummon": ", без призыва"
 }
