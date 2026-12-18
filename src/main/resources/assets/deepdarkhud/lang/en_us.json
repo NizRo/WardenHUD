@@ -1,4 +1,22 @@
 {
   "key.category.deepdarkhud.main": "Deep Dark HUD",
-  "key.deepdarkhud.toggle": "Toggle Deep Dark HUD"
+  "key.deepdarkhud.toggle": "Toggle Deep Dark HUD",
+  "deepdarkhud.warden": "Warden",
+  "deepdarkhud.sonic_in": "In range",
+  "deepdarkhud.on": "ON",
+  "deepdarkhud.off": "OFF",
+  "deepdarkhud.toast_on": "Deep Dark HUD: ON",
+  "deepdarkhud.toast_off": "Deep Dark HUD: OFF",
+  "deepdarkhud.opt_mod": "Mod",
+  "deepdarkhud.opt_warden": "Warden icons",
+  "deepdarkhud.opt_shrieker": "Shrieker marker",
+  "deepdarkhud.opt_sensor": "Sensor and shrieker info",
+  "deepdarkhud.opt_lang": "Language",
+  "deepdarkhud.lang_name": "English",
+  "deepdarkhud.done": "Done",
+  "deepdarkhud.sensor_free": "Sensor is not linked to any shrieker",
+  "deepdarkhud.sensor_linked": "Linked shriekers: %d (summon: %d)",
+  "deepdarkhud.shrieker_info": "Linked sensors: %d",
+  "deepdarkhud.shrieker_summon": ", summons a Warden",
+  "deepdarkhud.shrieker_nosummon": ", no summon"
 }
