@@ -19,5 +19,7 @@
   "deepdarkhud.shrieker_info": "Связанных сенсоров: %d",
   "deepdarkhud.shrieker_summon": ", призывает Вардена",
   "deepdarkhud.shrieker_nosummon": ", без призыва",
-  "deepdarkhud.opt_vein": "Проверка жил на шерсти"
+  "deepdarkhud.opt_deaf": "Таймер глухоты крикуна",
+  "deepdarkhud.opt_spawn": "Метка появления Вардена",
+  "deepdarkhud.deaf_left": "Крикун глух ещё %s с"
 }
