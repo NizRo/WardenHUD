@@ -18,5 +18,6 @@
   "deepdarkhud.sensor_linked": "Связан с крикунами: %d (призывают: %d)",
   "deepdarkhud.shrieker_info": "Связанных сенсоров: %d",
   "deepdarkhud.shrieker_summon": ", призывает Вардена",
-  "deepdarkhud.shrieker_nosummon": ", без призыва"
+  "deepdarkhud.shrieker_nosummon": ", без призыва",
+  "deepdarkhud.opt_vein": "Проверка жил на шерсти"
 }
