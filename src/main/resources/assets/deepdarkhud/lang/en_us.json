@@ -19,5 +19,7 @@
   "deepdarkhud.shrieker_info": "Linked sensors: %d",
   "deepdarkhud.shrieker_summon": ", summons a Warden",
   "deepdarkhud.shrieker_nosummon": ", no summon",
-  "deepdarkhud.opt_vein": "Sculk vein check on wool"
+  "deepdarkhud.opt_deaf": "Shrieker deaf timer",
+  "deepdarkhud.opt_spawn": "Warden spawn marker",
+  "deepdarkhud.deaf_left": "Shrieker deaf for %s s"
 }
