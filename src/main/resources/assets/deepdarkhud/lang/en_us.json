@@ -18,5 +18,6 @@
   "deepdarkhud.sensor_linked": "Linked shriekers: %d (summon: %d)",
   "deepdarkhud.shrieker_info": "Linked sensors: %d",
   "deepdarkhud.shrieker_summon": ", summons a Warden",
-  "deepdarkhud.shrieker_nosummon": ", no summon"
+  "deepdarkhud.shrieker_nosummon": ", no summon",
+  "deepdarkhud.opt_vein": "Sculk vein check on wool"
 }
