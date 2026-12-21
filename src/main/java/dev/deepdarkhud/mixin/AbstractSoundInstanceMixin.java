@@ -16,7 +16,7 @@ public abstract class AbstractSoundInstanceMixin {
     private void deepdarkhud$wardenVolume(CallbackInfoReturnable<Float> cir) {
         float k = DeepDarkHud.wardenVolume();
         if (k == 1.0F) return;
-        Identifier id = ((SoundInstance) (Object) this).getLocation();
+        Identifier id = ((SoundInstance) (Object) this).getIdentifier();
         if (id != null && id.getPath().startsWith("entity.warden.")) {
             cir.setReturnValue(cir.getReturnValue() * k);
         }
