@@ -647,7 +647,7 @@ public class DeepDarkHud implements ClientModInitializer {
     /* Звук, которым крикун отвечает после крика, говорит об уровне тревоги: 1, 2 или 3. Играет в 10 блоках от крикуна. */
     private void onSound(SoundInstance sound) {
         if (!running || !Config.shriekCounter) return;
-        int level = switch (sound.getLocation().getPath()) {
+        int level = switch (sound.getIdentifier().getPath()) {
             case "entity.warden.nearby_close" -> 1;
             case "entity.warden.nearby_closer" -> 2;
             case "entity.warden.nearby_closest" -> 3;
@@ -882,14 +882,14 @@ public class DeepDarkHud implements ClientModInitializer {
     private static Cam camera(Minecraft mc, GuiGraphics g) {
         Camera cam = mc.gameRenderer.getMainCamera();
         if (cam == null) return null;
-        double yaw = Math.toRadians(cam.getYRot()), pitch = Math.toRadians(cam.getXRot());
+        double yaw = Math.toRadians(cam.yRot()), pitch = Math.toRadians(cam.xRot());
         Vec3 f = new Vec3(-Math.sin(yaw) * Math.cos(pitch), -Math.sin(pitch), Math.cos(yaw) * Math.cos(pitch));
         Vec3 right = f.cross(new Vec3(0, 1, 0));
         double rl = right.length();
         if (rl < 1.0E-4) return null;
         right = right.scale(1.0 / rl);
         double tan = Math.tan(Math.toRadians(mc.options.fov().get()) / 2.0);
-        return new Cam(cam.getPosition(), f, right, right.cross(f), tan, g.guiWidth(), g.guiHeight());
+        return new Cam(cam.position(), f, right, right.cross(f), tan, g.guiWidth(), g.guiHeight());
     }
 
     /* Точка мира на экране или null, если она за спиной или слишком далеко. */
