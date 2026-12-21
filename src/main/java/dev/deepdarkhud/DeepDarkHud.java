@@ -1,11 +1,11 @@
 package dev.deepdarkhud;
 
-import com.mojang.blaze3d.platform.InputConstants;
-import com.terraformersmc.modmenu.api.ConfigScreenFactory;
-import com.terraformersmc.modmenu.api.ModMenuApi;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
+import com.mojang.blaze3d.platform.InputConstants;
+import com.terraformersmc.modmenu.api.ConfigScreenFactory;
+import com.terraformersmc.modmenu.api.ModMenuApi;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
@@ -24,6 +24,7 @@ import java.util.Properties;
 import java.util.Set;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
+import java.util.function.Supplier;
 import net.fabricmc.api.ClientModInitializer;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.fabricmc.fabric.api.client.keybinding.v1.KeyBindingHelper;
@@ -31,12 +32,15 @@ import net.fabricmc.fabric.api.client.rendering.v1.hud.HudElementRegistry;
 import net.fabricmc.fabric.api.client.rendering.v1.hud.VanillaHudElements;
 import net.fabricmc.fabric.api.event.player.AttackBlockCallback;
 import net.fabricmc.loader.api.FabricLoader;
+import net.minecraft.client.Camera;
 import net.minecraft.client.DeltaTracker;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.screens.Screen;
+import net.minecraft.client.input.KeyEvent;
+import net.minecraft.client.resources.sounds.SoundInstance;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.network.chat.Component;
@@ -45,7 +49,6 @@ import net.minecraft.tags.BlockTags;
 import net.minecraft.tags.ItemTags;
 import net.minecraft.world.InteractionResult;
 import net.minecraft.world.entity.Entity;
-import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.Pose;
 import net.minecraft.world.entity.monster.warden.Warden;
 import net.minecraft.world.item.BlockItem;
@@ -69,7 +72,7 @@ import org.lwjgl.glfw.GLFW;
 
 public class DeepDarkHud implements ClientModInitializer {
     private static final int GREEN = 0xFF55FF55, YELLOW = 0xFFFFFF55, RED = 0xFFFF5555, GRAY = 0xFFBBBBBB;
-    private static final int CYAN = 0xFF55FFFF, ORANGE = 0xFFFFA52E, DIM_RED = 0xFFC04040;
+    private static final int CYAN = 0xFF55FFFF, ORANGE = 0xFFFFA52E, DIM_RED = 0xFFC04040, MAGENTA = 0xFFFF55FF;
 
     private record Line(String text, int color) {}
 
@@ -78,15 +81,34 @@ public class DeepDarkHud implements ClientModInitializer {
         static boolean enabled = true;
         static boolean wardenIcons = true;
         static boolean shriekerMarker = true;
-        static boolean sensorInfo = true;
         static boolean deafTimer = true;
+        static boolean sensorInfo = true;
         static boolean spawnMarker = false;
+        static boolean shriekCounter = true;
+        static boolean linkShrieker = true;
+        static boolean linkSensor = true;
+        static int linkStyle = 1; /* 0 = метки, 1 = рамка */
+        static int linkSeconds = 4;
+        static int trigger = 0; /* 0 наведение, 1 +ПКМ, 2 +ЛКМ, 3 +смена рук, 4 +Shift+ЛКМ, 5 +Shift+ПКМ */
+        static int wardenVolume = 100; /* проценты */
         static String language = "ru";
         /* Растёт при каждом сохранении: по нему сбрасывается кэш подсказок. */
         static int rev;
 
         private static Path file() {
             return FabricLoader.getInstance().getConfigDir().resolve("deepdarkhud.properties");
+        }
+
+        private static boolean bool(Properties p, String key, boolean def) {
+            return Boolean.parseBoolean(p.getProperty(key, String.valueOf(def)));
+        }
+
+        private static int num(Properties p, String key, int def, int min, int max) {
+            try {
+                return Math.max(min, Math.min(max, Integer.parseInt(p.getProperty(key, String.valueOf(def)).trim())));
+            } catch (NumberFormatException e) {
+                return def;
+            }
         }
 
         static void load() {
@@ -98,12 +120,19 @@ public class DeepDarkHud implements ClientModInitializer {
             try (Reader r = Files.newBufferedReader(f)) {
                 Properties p = new Properties();
                 p.load(r);
-                enabled = Boolean.parseBoolean(p.getProperty("enabled", "true"));
-                wardenIcons = Boolean.parseBoolean(p.getProperty("wardenIcons", "true"));
-                shriekerMarker = Boolean.parseBoolean(p.getProperty("shriekerMarker", "true"));
-                sensorInfo = Boolean.parseBoolean(p.getProperty("sensorInfo", "true"));
-                deafTimer = Boolean.parseBoolean(p.getProperty("deafTimer", "true"));
-                spawnMarker = Boolean.parseBoolean(p.getProperty("spawnMarker", "false"));
+                enabled = bool(p, "enabled", true);
+                wardenIcons = bool(p, "wardenIcons", true);
+                shriekerMarker = bool(p, "shriekerMarker", true);
+                deafTimer = bool(p, "deafTimer", true);
+                sensorInfo = bool(p, "sensorInfo", true);
+                spawnMarker = bool(p, "spawnMarker", false);
+                shriekCounter = bool(p, "shriekCounter", true);
+                linkShrieker = bool(p, "linkShrieker", true);
+                linkSensor = bool(p, "linkSensor", true);
+                linkStyle = num(p, "linkStyle", 1, 0, 1);
+                linkSeconds = num(p, "linkSeconds", 4, 1, 10);
+                trigger = num(p, "trigger", 0, 0, 5);
+                wardenVolume = num(p, "wardenVolume", 100, 0, 200);
                 language = "en".equals(p.getProperty("language")) ? "en" : "ru";
             } catch (IOException | RuntimeException e) {
                 /* Оставляем значения по умолчанию. */
@@ -116,9 +145,16 @@ public class DeepDarkHud implements ClientModInitializer {
             p.setProperty("enabled", String.valueOf(enabled));
             p.setProperty("wardenIcons", String.valueOf(wardenIcons));
             p.setProperty("shriekerMarker", String.valueOf(shriekerMarker));
-            p.setProperty("sensorInfo", String.valueOf(sensorInfo));
             p.setProperty("deafTimer", String.valueOf(deafTimer));
+            p.setProperty("sensorInfo", String.valueOf(sensorInfo));
             p.setProperty("spawnMarker", String.valueOf(spawnMarker));
+            p.setProperty("shriekCounter", String.valueOf(shriekCounter));
+            p.setProperty("linkShrieker", String.valueOf(linkShrieker));
+            p.setProperty("linkSensor", String.valueOf(linkSensor));
+            p.setProperty("linkStyle", String.valueOf(linkStyle));
+            p.setProperty("linkSeconds", String.valueOf(linkSeconds));
+            p.setProperty("trigger", String.valueOf(trigger));
+            p.setProperty("wardenVolume", String.valueOf(wardenVolume));
             p.setProperty("language", language);
             try (Writer w = Files.newBufferedWriter(file())) {
                 p.store(w, "Deep Dark HUD");
@@ -126,6 +162,11 @@ public class DeepDarkHud implements ClientModInitializer {
                 /* Не страшно: настройки просто не сохранятся. */
             }
         }
+    }
+
+    /* Множитель громкости звуков Вардена: его читает миксин AbstractSoundInstanceMixin. */
+    public static float wardenVolume() {
+        return Config.wardenVolume / 100.0F;
     }
 
     /* ---------- Язык мода: тексты лежат в assets/deepdarkhud/lang/*.json ---------- */
@@ -154,50 +195,132 @@ public class DeepDarkHud implements ClientModInitializer {
 
     /* ---------- Экран настроек (кнопка «Настроить» в ModMenu) ---------- */
     public static class SettingsScreen extends Screen {
+        private static final int PAGES = 3;
         private final Screen parent;
+        private final int page;
+        private boolean listening;
 
         public SettingsScreen(Screen parent) {
+            this(parent, 0);
+        }
+
+        public SettingsScreen(Screen parent, int page) {
             super(Component.literal("Deep Dark HUD"));
             this.parent = parent;
+            this.page = page;
         }
 
         private static Component state(String key, boolean on) {
             return Component.literal(Lang.t(key) + ": " + Lang.t(on ? "on" : "off"));
         }
 
-        private void toggle(int y, String key, BooleanSupplier get, Consumer<Boolean> set) {
+        private int top() {
+            return Math.max(26, this.height / 6 - 8);
+        }
+
+        private void toggle(int row, String key, BooleanSupplier get, Consumer<Boolean> set) {
             addRenderableWidget(Button.builder(state(key, get.getAsBoolean()), b -> {
                 set.accept(!get.getAsBoolean());
                 Config.save();
                 b.setMessage(state(key, get.getAsBoolean()));
-            }).bounds(this.width / 2 - 100, y, 200, 20).build());
+            }).bounds(this.width / 2 - 100, top() + row * 22, 200, 20).build());
+        }
+
+        /* Кнопка, которая по нажатию переходит к следующему значению. */
+        private void cycle(int row, Supplier<String> label, Runnable next) {
+            addRenderableWidget(Button.builder(Component.literal(label.get()), b -> {
+                next.run();
+                Config.save();
+                b.setMessage(Component.literal(label.get()));
+            }).bounds(this.width / 2 - 100, top() + row * 22, 200, 20).build());
+        }
+
+        private static int next(int value, int[] options) {
+            for (int i = 0; i < options.length; i++) {
+                if (options[i] == value) return options[(i + 1) % options.length];
+            }
+            return options[0];
+        }
+
+        private Component keyLabel() {
+            String key = listening ? "> " + Lang.t("key_press") + " <" : toggleKey.getTranslatedKeyMessage().getString();
+            return Component.literal(Lang.t("opt_key") + ": " + key);
         }
 
         @Override
         protected void init() {
-            int y = Math.max(26, this.height / 6 - 8);
-            toggle(y, "opt_mod", () -> Config.enabled, v -> Config.enabled = v);
-            toggle(y + 22, "opt_warden", () -> Config.wardenIcons, v -> Config.wardenIcons = v);
-            toggle(y + 44, "opt_shrieker", () -> Config.shriekerMarker, v -> Config.shriekerMarker = v);
-            toggle(y + 66, "opt_deaf", () -> Config.deafTimer, v -> Config.deafTimer = v);
-            toggle(y + 88, "opt_sensor", () -> Config.sensorInfo, v -> Config.sensorInfo = v);
-            toggle(y + 110, "opt_spawn", () -> Config.spawnMarker, v -> Config.spawnMarker = v);
-            addRenderableWidget(Button.builder(
-                    Component.literal(Lang.t("opt_lang") + ": " + Lang.t("lang_name")), b -> {
-                        Config.language = "ru".equals(Config.language) ? "en" : "ru";
-                        Config.save();
-                        Minecraft.getInstance().setScreen(new SettingsScreen(parent));
-                    }).bounds(this.width / 2 - 100, y + 132, 200, 20).build());
+            switch (page) {
+                case 0 -> {
+                    toggle(0, "opt_mod", () -> Config.enabled, v -> Config.enabled = v);
+                    addRenderableWidget(Button.builder(
+                            Component.literal(Lang.t("opt_lang") + ": " + Lang.t("lang_name")), b -> {
+                                Config.language = "ru".equals(Config.language) ? "en" : "ru";
+                                Config.save();
+                                Minecraft.getInstance().setScreen(new SettingsScreen(parent, page));
+                            }).bounds(this.width / 2 - 100, top() + 22, 200, 20).build());
+                    addRenderableWidget(Button.builder(keyLabel(), b -> {
+                        listening = !listening;
+                        b.setMessage(keyLabel());
+                    }).bounds(this.width / 2 - 100, top() + 44, 200, 20).build());
+                    cycle(3, () -> Lang.t("opt_trigger") + ": " + Lang.t("trig_" + Config.trigger),
+                            () -> Config.trigger = (Config.trigger + 1) % 6);
+                    toggle(4, "opt_sensor", () -> Config.sensorInfo, v -> Config.sensorInfo = v);
+                }
+                case 1 -> {
+                    toggle(0, "opt_warden", () -> Config.wardenIcons, v -> Config.wardenIcons = v);
+                    toggle(1, "opt_shrieker", () -> Config.shriekerMarker, v -> Config.shriekerMarker = v);
+                    toggle(2, "opt_deaf", () -> Config.deafTimer, v -> Config.deafTimer = v);
+                    toggle(3, "opt_counter", () -> Config.shriekCounter, v -> Config.shriekCounter = v);
+                    toggle(4, "opt_spawn", () -> Config.spawnMarker, v -> Config.spawnMarker = v);
+                    cycle(5, () -> Lang.t("opt_volume") + ": " + Config.wardenVolume + "%",
+                            () -> Config.wardenVolume = next(Config.wardenVolume, new int[] {0, 25, 50, 75, 100, 150, 200}));
+                }
+                default -> {
+                    toggle(0, "opt_link_sh", () -> Config.linkShrieker, v -> Config.linkShrieker = v);
+                    toggle(1, "opt_link_se", () -> Config.linkSensor, v -> Config.linkSensor = v);
+                    cycle(2, () -> Lang.t("opt_style") + ": " + Lang.t("style_" + Config.linkStyle),
+                            () -> Config.linkStyle = (Config.linkStyle + 1) % 2);
+                    cycle(3, () -> Lang.t("opt_seconds") + ": " + Config.linkSeconds + " " + Lang.t("sec"),
+                            () -> Config.linkSeconds = next(Config.linkSeconds, new int[] {1, 2, 3, 4, 5, 6, 8, 10}));
+                }
+            }
+            int ny = top() + 6 * 22 + 4;
+            addRenderableWidget(Button.builder(Component.literal("<"),
+                    b -> Minecraft.getInstance().setScreen(new SettingsScreen(parent, (page + PAGES - 1) % PAGES)))
+                    .bounds(this.width / 2 - 100, ny, 30, 20).build());
+            addRenderableWidget(Button.builder(Component.literal(">"),
+                    b -> Minecraft.getInstance().setScreen(new SettingsScreen(parent, (page + 1) % PAGES)))
+                    .bounds(this.width / 2 + 70, ny, 30, 20).build());
             addRenderableWidget(Button.builder(Component.literal(Lang.t("done")), b -> onClose())
-                    .bounds(this.width / 2 - 100, y + 162, 200, 20).build());
+                    .bounds(this.width / 2 - 100, ny + 26, 200, 20).build());
+        }
+
+        /* Привязка клавиши прямо в окне настроек: нажали кнопку, потом нужную клавишу. */
+        @Override
+        public boolean keyPressed(KeyEvent event) {
+            if (listening) {
+                listening = false;
+                int k = event.key();
+                if (k != GLFW.GLFW_KEY_ESCAPE) {
+                    boolean clear = k == GLFW.GLFW_KEY_BACKSPACE || k == GLFW.GLFW_KEY_DELETE;
+                    toggleKey.setKey(clear ? InputConstants.UNKNOWN : InputConstants.Type.KEYSYM.getOrCreate(k));
+                    KeyMapping.resetMapping();
+                    Minecraft.getInstance().options.save();
+                }
+                Minecraft.getInstance().setScreen(new SettingsScreen(parent, page));
+                return true;
+            }
+            return super.keyPressed(event);
         }
 
         @Override
         public void render(GuiGraphics g, int mouseX, int mouseY, float partialTick) {
             super.render(g, mouseX, mouseY, partialTick);
-            String title = "Deep Dark HUD";
             Minecraft mc = Minecraft.getInstance();
-            g.drawString(mc.font, title, (this.width - mc.font.width(title)) / 2, Math.max(26, this.height / 6 - 8) - 14, 0xFFFFFFFF);
+            String title = "Deep Dark HUD";
+            g.drawString(mc.font, title, (this.width - mc.font.width(title)) / 2, top() - 14, 0xFFFFFFFF);
+            String pageText = Lang.t("page") + " " + (page + 1) + "/" + PAGES;
+            g.drawString(mc.font, pageText, (this.width - mc.font.width(pageText)) / 2, top() + 6 * 22 + 10, 0xFFBBBBBB);
         }
 
         @Override
@@ -219,6 +342,7 @@ public class DeepDarkHud implements ClientModInitializer {
 
     private static final int HOLD_TICKS = 40; /* метка над крикуном висит ещё 2 секунды после крика */
     private static final int SHRIEK_TICKS = 90; /* столько длится крик (SHRIEKING), в это время крикун глух */
+    private static final int EMERGE_TICKS = 134; /* столько Варден выбирается из земли */
 
     /* Опубликованные результаты сканирования и буферы, которые заполняются понемногу, по несколько столбцов чанков за тик. */
     private final List<BlockPos> sensors = new ArrayList<>();
@@ -232,6 +356,7 @@ public class DeepDarkHud implements ClientModInitializer {
     /* Состояние каждого крикуна: кричит ли, когда начал, сколько ещё держать метку. */
     private static final class Shriek {
         long start = -1; /* игровое время начала крика, если мы видели его начало */
+        long endedAt = -1000; /* когда крик закончился */
         boolean seenIdle; /* видели ли мы этого крикуна молчащим */
         boolean active; /* кричит прямо сейчас */
         int hold; /* сколько тиков ещё держать метку после крика */
@@ -241,9 +366,22 @@ public class DeepDarkHud implements ClientModInitializer {
     private int shriekGen, activeShriekers;
     private long gameTime;
     private BlockPos lookedShrieker;
+
+    /* Уровень тревоги игрока. Игра его не передаёт, поэтому выводим по звукам, которыми крикун отвечает после крика. */
+    private int warnLevel = -1; /* -1 = неизвестно */
+    private long warnAt;
+    private long spawnEnd = -1; /* когда появится Варден, если следующий крик последний */
+    private boolean soundHooked;
+
+    /* Связи: что подсвечиваем после наведения на крикуна или сенсор. */
+    private final List<BlockPos> linkBlocks = new ArrayList<>();
+    private BlockPos linkSource;
+    private int linkGen, linkColor = CYAN;
+    private long linkUntil;
+
     private final List<Warden> wardens = new ArrayList<>(); /* Вардены в 64 блоках, обновляется раз в 5 тиков */
     private List<Line> lines = List.of();
-    private record Key(BlockPos pos, BlockState state, Item item, Direction face, boolean attacking,
+    private record Key(BlockPos pos, BlockState state, Item item, Direction face, boolean attacking, boolean gate,
                        int gen, int shriekGen, int bucket, int rev) {}
     private Key lastKey;
     private int ticks, biomeTimer;
@@ -295,6 +433,10 @@ public class DeepDarkHud implements ClientModInitializer {
         shrieks.clear();
         activeShriekers = 0;
         lookedShrieker = null;
+        linkBlocks.clear();
+        linkSource = null;
+        linkUntil = 0;
+        spawnEnd = -1;
         ticks = 0;
     }
 
@@ -305,6 +447,10 @@ public class DeepDarkHud implements ClientModInitializer {
     }
 
     private void tick(Minecraft mc) {
+        if (!soundHooked && mc.getSoundManager() != null) {
+            soundHooked = true;
+            mc.getSoundManager().addListener((sound, soundSet, range) -> onSound(sound));
+        }
         while (toggleKey.consumeClick()) {
             Config.enabled = !Config.enabled;
             Config.save();
@@ -321,6 +467,7 @@ public class DeepDarkHud implements ClientModInitializer {
         if (lastLevel != mc.level) {
             lastLevel = mc.level;
             biomeTimer = 0;
+            warnLevel = -1;
             stop();
         }
         /* Биом проверяем раз в полсекунды: он меняется медленно. */
@@ -466,14 +613,18 @@ public class DeepDarkHud implements ClientModInitializer {
             approachTicks.put(id, left);
             if (d > 64) continue;
             wardens.add(warden);
+            /* Только что вылез из земли: крикуны его призвали, уровень тревоги сброшен. */
+            if (warden.hasPose(Pose.EMERGING) && warden.tickCount < 60) {
+                warnLevel = 0;
+                warnAt = gameTime;
+            }
             int anger = warden.getClientAngerLevel();
             if (anger >= 80) {
                 red++;
                 /* Звуковой удар: 15 блоков по горизонтали и 20 по вертикали, бьёт сквозь стены. */
                 double dx = mc.player.getX() - warden.getX(), dz = mc.player.getZ() - warden.getZ();
                 if (dx * dx + dz * dz < 225.0 && Math.abs(mc.player.getY() - warden.getY()) < 20.0) sonic++;
-            }
-            else if (anger >= 40 || left > 0 || warden.hasPose(Pose.SNIFFING)) yellow++;
+            } else if (anger >= 40 || left > 0 || warden.hasPose(Pose.SNIFFING)) yellow++;
         }
         wardenDistance.keySet().retainAll(seen);
         approachTicks.keySet().retainAll(seen);
@@ -487,17 +638,49 @@ public class DeepDarkHud implements ClientModInitializer {
         return s.is(Blocks.SCULK_SHRIEKER) && s.getValue(SculkShriekerBlock.SHRIEKING);
     }
 
+    /* Оценка уровня тревоги: раз в 10 минут без криков он падает на 1. -1, если неизвестно. */
+    private int warnNow() {
+        if (warnLevel < 0) return -1;
+        return (int) Math.max(0, warnLevel - (gameTime - warnAt) / 12000);
+    }
+
+    /* Звук, которым крикун отвечает после крика, говорит об уровне тревоги: 1, 2 или 3. Играет в 10 блоках от крикуна. */
+    private void onSound(SoundInstance sound) {
+        if (!running || !Config.shriekCounter) return;
+        int level = switch (sound.getLocation().getPath()) {
+            case "entity.warden.nearby_close" -> 1;
+            case "entity.warden.nearby_closer" -> 2;
+            case "entity.warden.nearby_closest" -> 3;
+            default -> 0;
+        };
+        if (level == 0) return;
+        for (Map.Entry<BlockPos, Shriek> e : shrieks.entrySet()) {
+            BlockPos p = e.getKey();
+            Shriek sh = e.getValue();
+            if (!sh.active && gameTime - sh.endedAt > 10) continue;
+            if (Math.abs(sound.getX() - p.getX()) <= 10.5 && Math.abs(sound.getY() - p.getY()) <= 10.5
+                    && Math.abs(sound.getZ() - p.getZ()) <= 10.5) {
+                warnLevel = level;
+                warnAt = gameTime;
+                return;
+            }
+        }
+    }
+
     /* Следим за каждым крикуном: кричит ли он, с какого момента, сколько держать метку после крика. */
     private void updateShriekers(Minecraft mc) {
-        if (!Config.shriekerMarker && !Config.deafTimer) {
+        if (!Config.shriekerMarker && !Config.deafTimer && !Config.shriekCounter) {
             if (!shrieks.isEmpty()) {
                 shrieks.clear();
                 activeShriekers = 0;
                 shriekGen++;
             }
+            spawnEnd = -1;
             return;
         }
         int active = 0;
+        long end = -1;
+        boolean lastShriek = warnNow() == 3;
         for (BlockPos p : shriekers) {
             Shriek sh = shrieks.computeIfAbsent(p, k -> new Shriek());
             if (!mc.level.getBlockState(p).is(Blocks.SCULK_SHRIEKER)) {
@@ -514,8 +697,13 @@ public class DeepDarkHud implements ClientModInitializer {
                 sh.active = true;
                 sh.hold = HOLD_TICKS;
                 active++;
+                /* Если до этого было 3 крика, этот четвёртый: Варден появится, когда он закончит кричать. */
+                if (lastShriek && sh.start >= 0 && canSummon(mc, p)) end = Math.max(end, sh.start + SHRIEK_TICKS);
             } else {
-                if (sh.active) shriekGen++;
+                if (sh.active) {
+                    sh.endedAt = gameTime;
+                    shriekGen++;
+                }
                 sh.seenIdle = true;
                 sh.active = false;
                 sh.start = -1;
@@ -524,6 +712,35 @@ public class DeepDarkHud implements ClientModInitializer {
         }
         shrieks.keySet().removeIf(k -> !shriekers.contains(k));
         activeShriekers = active;
+        spawnEnd = end;
+    }
+
+    /* Связи: сенсоры, которые будят этого крикуна, или крикуны, которых будит этот сенсор. */
+    private void rebuildLinks(Minecraft mc, BlockPos src, boolean srcIsShrieker) {
+        linkBlocks.clear();
+        if (srcIsShrieker) {
+            for (BlockPos s : sensors) {
+                if (linkBlocks.size() < 24 && isSensor(mc.level.getBlockState(s)) && linked(mc, s, src)) linkBlocks.add(s);
+            }
+            linkColor = CYAN;
+        } else {
+            for (BlockPos h : shriekers) {
+                if (linkBlocks.size() < 24 && linked(mc, src, h)) linkBlocks.add(h);
+            }
+            linkColor = MAGENTA;
+        }
+    }
+
+    private static boolean triggerHeld(Minecraft mc) {
+        if (mc.screen != null) return false;
+        return switch (Config.trigger) {
+            case 1 -> mc.options.keyUse.isDown();
+            case 2 -> mc.options.keyAttack.isDown();
+            case 3 -> mc.options.keySwapOffhand.isDown();
+            case 4 -> mc.options.keyShift.isDown() && mc.options.keyAttack.isDown();
+            case 5 -> mc.options.keyShift.isDown() && mc.options.keyUse.isDown();
+            default -> true;
+        };
     }
 
     private void update(Minecraft mc) {
@@ -542,44 +759,63 @@ public class DeepDarkHud implements ClientModInitializer {
         }
         BlockPos pos = hit.getBlockPos().immutable();
         BlockState state = mc.level.getBlockState(pos);
+        boolean shriekerTarget = state.is(Blocks.SCULK_SHRIEKER);
+        boolean sensorTarget = isSensor(state);
+        lookedShrieker = shriekerTarget ? pos : null;
+
+        /* Пока вы смотрите на крикуна или сенсор, связи обновляются, а после взгляда в сторону показываются ещё N секунд. */
+        if ((shriekerTarget && Config.linkShrieker) || (sensorTarget && Config.linkSensor)) {
+            if (!pos.equals(linkSource) || linkGen != scanGen) {
+                rebuildLinks(mc, pos, shriekerTarget);
+                linkSource = pos;
+                linkGen = scanGen;
+            }
+            linkUntil = gameTime + Config.linkSeconds * 20L;
+        }
+
         ItemStack held = mc.player.getMainHandItem();
         boolean tool = held.is(ItemTags.PICKAXES) || held.is(ItemTags.AXES)
                 || held.is(ItemTags.SHOVELS) || held.is(ItemTags.HOES) || held.is(Items.SHEARS);
         boolean chest = state.getBlock() instanceof ChestBlock || state.getBlock() instanceof EnderChestBlock;
         boolean attacking = (attackTicks > 0 && pos.equals(attacked))
                 || (mc.screen == null && mc.options.keyAttack.isDown());
+        /* Выбранный способ показа значка; блоки в руке (то, что можно поставить) показываются просто по наведению. */
+        boolean gate = Config.trigger == 0 || triggerHeld(mc);
 
         /* Ничего не изменилось с прошлого раза: не пересчитываем (это и экономит FPS). */
-        /* Пока какой-то крикун глух, ответ зависит от времени, поэтому пересчитываем каждые 2 тика. */
         int bucket = activeShriekers > 0 ? (int) (gameTime / 2) : 0;
-        Key key = new Key(pos, state, held.getItem(), hit.getDirection(), attacking, scanGen, shriekGen, bucket, Config.rev);
+        Key key = new Key(pos, state, held.getItem(), hit.getDirection(), attacking, gate, scanGen, shriekGen, bucket, Config.rev);
         if (key.equals(lastKey)) return;
         lastKey = key;
-        boolean shriekerTarget = state.is(Blocks.SCULK_SHRIEKER);
-        lookedShrieker = shriekerTarget ? pos : null;
         List<Line> out = new ArrayList<>();
 
         /* brk: ломание, use: открыть сундук или поставить блок. true значит опасно. */
-        /* С инструментом в руке на сундуке показываем только «можно ли открыть». */
         Boolean brk = null, use = null;
         if (shriekerTarget) {
             /* Крикуна можно ломать, если это не разбудит другого: сломанный сам он уже не закричит.
-               Но сломать крикуна посреди крика опасно: Варден может появиться сразу. */
-            brk = isShrieking(mc, pos) || dangerous(mc, pos, true);
-        } else if ((attacking || (tool && !chest)) && state.getDestroySpeed(mc.level, pos) >= 0) {
+               Пока природный крикун кричит (он глух), ломать его безопасно: после крика все крикуны рядом
+               на время замолкают, поэтому на это время всегда ✔. */
+            if (attacking || gate) {
+                brk = Config.deafTimer && isShrieking(mc, pos) && canSummon(mc, pos) ? false : dangerous(mc, pos, true);
+            }
+        } else if ((attacking || (gate && tool && !chest)) && state.getDestroySpeed(mc.level, pos) >= 0) {
             brk = !state.is(BlockTags.DAMPENS_VIBRATIONS) && dangerous(mc, pos, true);
         }
         if (!attacking) {
             if (state.getBlock() instanceof ChestBlock) {
-                boolean bad = ChestBlock.isChestBlockedAt(mc.level, pos) || dangerous(mc, pos, false);
-                if (state.getValue(ChestBlock.TYPE) != ChestType.SINGLE) {
-                    BlockPos other = pos.relative(ChestBlock.getConnectedDirection(state));
-                    bad |= ChestBlock.isChestBlockedAt(mc.level, other) || dangerous(mc, other, false);
+                if (gate) {
+                    boolean bad = ChestBlock.isChestBlockedAt(mc.level, pos) || dangerous(mc, pos, false);
+                    if (state.getValue(ChestBlock.TYPE) != ChestType.SINGLE) {
+                        BlockPos other = pos.relative(ChestBlock.getConnectedDirection(state));
+                        bad |= ChestBlock.isChestBlockedAt(mc.level, other) || dangerous(mc, other, false);
+                    }
+                    use = bad;
                 }
-                use = bad;
             } else if (state.getBlock() instanceof EnderChestBlock) {
-                boolean blocked = mc.level.getBlockState(pos.above()).isRedstoneConductor(mc.level, pos.above());
-                use = blocked || dangerous(mc, pos, false);
+                if (gate) {
+                    boolean blocked = mc.level.getBlockState(pos.above()).isRedstoneConductor(mc.level, pos.above());
+                    use = blocked || dangerous(mc, pos, false);
+                }
             } else if (held.getItem() instanceof BlockItem item
                     && !item.getBlock().defaultBlockState().is(BlockTags.DAMPENS_VIBRATIONS)) {
                 BlockPos place = state.canBeReplaced() ? pos : pos.relative(hit.getDirection());
@@ -593,7 +829,7 @@ public class DeepDarkHud implements ClientModInitializer {
         }
 
         if (Config.sensorInfo) {
-            if (isSensor(state)) {
+            if (sensorTarget) {
                 int all = 0, summon = 0;
                 for (BlockPos sh : shriekers) {
                     if (linked(mc, pos, sh)) {
@@ -603,7 +839,7 @@ public class DeepDarkHud implements ClientModInitializer {
                 }
                 out.add(all == 0 ? new Line(Lang.t("sensor_free"), GREEN)
                         : new Line(String.format(Lang.t("sensor_linked"), all, summon), summon > 0 ? RED : YELLOW));
-            } else if (state.is(Blocks.SCULK_SHRIEKER)) {
+            } else if (shriekerTarget) {
                 long n = sensors.stream().filter(s -> isSensor(mc.level.getBlockState(s)) && linked(mc, s, pos)).count();
                 out.add(new Line(String.format(Lang.t("shrieker_info"), n)
                         + Lang.t(state.getValue(SculkShriekerBlock.CAN_SUMMON) ? "shrieker_summon" : "shrieker_nosummon"), GRAY));
@@ -642,16 +878,18 @@ public class DeepDarkHud implements ClientModInitializer {
 
     private record Spot(int x, int y, double dist) {}
 
-    /* Камера от первого лица: оттуда точки мира переводятся в координаты экрана. */
-    private static Cam camera(Minecraft mc, GuiGraphics g, float pt) {
-        if (mc.player == null || !mc.options.getCameraType().isFirstPerson()) return null;
-        Vec3 f = mc.player.getViewVector(pt);
+    /* Настоящая камера игры: работает и от первого, и от третьего лица. Из её углов считаем направление взгляда. */
+    private static Cam camera(Minecraft mc, GuiGraphics g) {
+        Camera cam = mc.gameRenderer.getMainCamera();
+        if (cam == null) return null;
+        double yaw = Math.toRadians(cam.getYRot()), pitch = Math.toRadians(cam.getXRot());
+        Vec3 f = new Vec3(-Math.sin(yaw) * Math.cos(pitch), -Math.sin(pitch), Math.cos(yaw) * Math.cos(pitch));
         Vec3 right = f.cross(new Vec3(0, 1, 0));
         double rl = right.length();
         if (rl < 1.0E-4) return null;
         right = right.scale(1.0 / rl);
         double tan = Math.tan(Math.toRadians(mc.options.fov().get()) / 2.0);
-        return new Cam(mc.player.getEyePosition(pt), f, right, right.cross(f), tan, g.guiWidth(), g.guiHeight());
+        return new Cam(cam.getPosition(), f, right, right.cross(f), tan, g.guiWidth(), g.guiHeight());
     }
 
     /* Точка мира на экране или null, если она за спиной или слишком далеко. */
@@ -665,15 +903,40 @@ public class DeepDarkHud implements ClientModInitializer {
         return new Spot(sx, sy, dist);
     }
 
+    /* Рамка вокруг блока на экране: границы по восьми углам блока. false, если блок слишком близко или огромный. */
+    private static boolean drawFrame(GuiGraphics g, Cam cam, BlockPos p, int color) {
+        int minX = Integer.MAX_VALUE, minY = Integer.MAX_VALUE, maxX = Integer.MIN_VALUE, maxY = Integer.MIN_VALUE;
+        for (int i = 0; i < 8; i++) {
+            Spot s = project(cam, p.getX() + (i & 1), p.getY() + ((i >> 1) & 1), p.getZ() + ((i >> 2) & 1), 96);
+            if (s == null) return false;
+            minX = Math.min(minX, s.x());
+            maxX = Math.max(maxX, s.x());
+            minY = Math.min(minY, s.y());
+            maxY = Math.max(maxY, s.y());
+        }
+        if (maxX - minX > cam.w() * 2 || maxY - minY > cam.h() * 2) return false;
+        g.fill(minX, minY, maxX + 1, minY + 1, color);
+        g.fill(minX, maxY, maxX + 1, maxY + 1, color);
+        g.fill(minX, minY, minX + 1, maxY + 1, color);
+        g.fill(maxX, minY, maxX + 1, maxY + 1, color);
+        return true;
+    }
+
+    private void drawLinks(GuiGraphics g, Cam cam) {
+        if (linkBlocks.isEmpty() || gameTime >= linkUntil) return;
+        for (BlockPos p : linkBlocks) {
+            if (Config.linkStyle == 1 && drawFrame(g, cam, p, linkColor)) continue;
+            Spot c = project(cam, p.getX() + 0.5, p.getY() + 0.5, p.getZ() + 0.5, 96);
+            if (c == null) continue;
+            g.fill(c.x() - 4, c.y() - 4, c.x() + 5, c.y() + 5, 0xFF000000);
+            g.fill(c.x() - 3, c.y() - 3, c.x() + 4, c.y() + 4, linkColor);
+        }
+    }
+
     /* Метки в мире: «!» над кричащим крикуном (с таймером глухоты) и над Вардеником, который выбирается из земли. */
-    private void drawMarkers(Minecraft mc, GuiGraphics g, float pt) {
-        boolean shriekMarks = Config.shriekerMarker && !shrieks.isEmpty();
-        boolean spawnMarks = Config.spawnMarker && !wardens.isEmpty();
-        if (!shriekMarks && !spawnMarks) return;
-        Cam cam = camera(mc, g, pt);
-        if (cam == null) return;
+    private void drawMarkers(Minecraft mc, GuiGraphics g, Cam cam, float pt) {
         double now = mc.level.getGameTime() + pt;
-        if (shriekMarks) {
+        if (Config.shriekerMarker) {
             for (Map.Entry<BlockPos, Shriek> e : shrieks.entrySet()) {
                 Shriek sh = e.getValue();
                 if (!sh.active && sh.hold <= 0) continue;
@@ -682,30 +945,40 @@ public class DeepDarkHud implements ClientModInitializer {
                 if (sp == null) continue;
                 drawBang(g, sp.x(), sp.y(), bangSize(sp.dist()), sh.active ? RED : DIM_RED);
                 if (Config.deafTimer && sh.active && sh.start >= 0) {
-                    String t = String.format(Locale.ROOT, "%.1f", Math.max(0, SHRIEK_TICKS - (now - sh.start)) / 20.0);
-                    int tw = mc.font.width(t);
-                    g.fill(sp.x() - tw / 2 - 2, sp.y() + 2, sp.x() + tw / 2 + 3, sp.y() + 12, 0x90000000);
-                    g.drawString(mc.font, t, sp.x() - tw / 2, sp.y() + 3, CYAN);
+                    drawSmall(g, mc, sp.x(), sp.y() + 2, String.format(Locale.ROOT, "%.1f", Math.max(0, SHRIEK_TICKS - (now - sh.start)) / 20.0));
                 }
             }
         }
-        if (spawnMarks) {
+        if (Config.spawnMarker) {
             for (Warden w : wardens) {
                 if (w.isRemoved() || !w.hasPose(Pose.EMERGING)) continue;
                 Spot sp = project(cam, w.getX(), w.getY() + 3.4, w.getZ(), 64);
-                if (sp != null) drawBang(g, sp.x(), sp.y(), bangSize(sp.dist()), ORANGE);
+                if (sp == null) continue;
+                drawBang(g, sp.x(), sp.y(), bangSize(sp.dist()), ORANGE);
+                drawSmall(g, mc, sp.x(), sp.y() + 2, String.format(Locale.ROOT, "%.1f", Math.max(0, EMERGE_TICKS - (w.tickCount + pt)) / 20.0));
             }
         }
+    }
+
+    private static void drawSmall(GuiGraphics g, Minecraft mc, int cx, int y, String text) {
+        int tw = mc.font.width(text);
+        g.fill(cx - tw / 2 - 2, y, cx + tw / 2 + 3, y + 10, 0x90000000);
+        g.drawString(mc.font, text, cx - tw / 2, y + 1, CYAN);
     }
 
     private void render(GuiGraphics g, DeltaTracker delta) {
         Minecraft mc = Minecraft.getInstance();
         if (mc.options.hideGui || mc.level == null) return;
         if (toastTicks > 0) drawLine(g, mc, toast, GRAY, 24);
-        if (!Config.enabled) return;
-        drawMarkers(mc, g, delta.getGameTimeDeltaPartialTick(false));
+        if (!Config.enabled || !running) return;
+        float pt = delta.getGameTimeDeltaPartialTick(false);
+        Cam cam = camera(mc, g);
+        if (cam != null) {
+            drawLinks(g, cam);
+            drawMarkers(mc, g, cam, pt);
+        }
 
-        List<Line> shown = new ArrayList<>(lines.size() + 2);
+        List<Line> shown = new ArrayList<>(lines.size() + 4);
         if (Config.wardenIcons) {
             if (wardenRed > 0) {
                 shown.add(new Line(wardenText(wardenRed), RED));
@@ -714,12 +987,23 @@ public class DeepDarkHud implements ClientModInitializer {
             }
             if (wardenYellow > 0) shown.add(new Line(wardenText(wardenYellow), YELLOW));
         }
+        /* Счётчик криков и таймер появления Вардена (оценка по звукам крикунов). */
+        if (Config.shriekCounter) {
+            int level = warnNow();
+            if (level >= 1 && level <= 3) {
+                shown.add(new Line(String.format(Lang.t("counter_left"), 4 - level), level == 3 ? RED : level == 2 ? YELLOW : GRAY));
+            }
+            if (spawnEnd >= 0) {
+                double left = Math.max(0, spawnEnd - (mc.level.getGameTime() + pt)) / 20.0;
+                shown.add(new Line("\u00a7l! " + String.format(Lang.t("spawn_in"), String.format(Locale.ROOT, "%.1f", left)), RED));
+            }
+        }
         shown.addAll(lines);
         /* Таймер глухоты крикуна, на которого вы смотрите. Он живой, поэтому рисуется не из кэша подсказок. */
         if (Config.deafTimer && lookedShrieker != null) {
             Shriek sh = shrieks.get(lookedShrieker);
             if (sh != null && sh.active && sh.start >= 0) {
-                double left = Math.max(0, SHRIEK_TICKS - (mc.level.getGameTime() + delta.getGameTimeDeltaPartialTick(false) - sh.start)) / 20.0;
+                double left = Math.max(0, SHRIEK_TICKS - (mc.level.getGameTime() + pt - sh.start)) / 20.0;
                 shown.add(new Line(String.format(Lang.t("deaf_left"), String.format(Locale.ROOT, "%.1f", left)), CYAN));
             }
         }
