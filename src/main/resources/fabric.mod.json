@@ -1,11 +1,12 @@
 {
   "schemaVersion": 1,
   "id": "deepdarkhud",
-  "version": "1.5.0",
+  "version": "1.6.0",
   "name": "Deep Dark HUD",
   "icon": "assets/deepdarkhud/icon.png",
   "description": "Shows whether sculk will hear you. Works only in the Deep Dark.",
   "environment": "client",
+  "mixins": ["deepdarkhud.mixins.json"],
   "entrypoints": {
     "client": ["dev.deepdarkhud.DeepDarkHud"],
     "modmenu": ["dev.deepdarkhud.DeepDarkHud$ModMenuIntegration"]
