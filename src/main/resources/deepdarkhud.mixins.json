@@ -1,0 +1,12 @@
+{
+  "required": false,
+  "minVersion": "0.8",
+  "package": "dev.deepdarkhud.mixin",
+  "compatibilityLevel": "JAVA_21",
+  "client": [
+    "AbstractSoundInstanceMixin"
+  ],
+  "injectors": {
+    "defaultRequire": 0
+  }
+}
