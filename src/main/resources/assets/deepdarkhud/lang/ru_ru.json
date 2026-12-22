@@ -24,13 +24,6 @@
   "deepdarkhud.deaf_left": "Крикун глух ещё %s с",
   "deepdarkhud.opt_key": "Клавиша вкл/выкл",
   "deepdarkhud.key_press": "Нажмите клавишу",
-  "deepdarkhud.opt_trigger": "Показ значка",
-  "deepdarkhud.trig_0": "Наведение",
-  "deepdarkhud.trig_1": "Наведение + ПКМ",
-  "deepdarkhud.trig_2": "Наведение + ЛКМ",
-  "deepdarkhud.trig_3": "Наведение + смена рук",
-  "deepdarkhud.trig_4": "Наведение + Shift + ЛКМ",
-  "deepdarkhud.trig_5": "Наведение + Shift + ПКМ",
   "deepdarkhud.opt_counter": "Счётчик криков (по звукам)",
   "deepdarkhud.opt_volume": "Громкость Вардена",
   "deepdarkhud.opt_link_sh": "Связи крикуна",
@@ -42,5 +35,6 @@
   "deepdarkhud.sec": "с",
   "deepdarkhud.page": "Страница",
   "deepdarkhud.counter_left": "Криков до Вардена: %s",
-  "deepdarkhud.spawn_in": "Варден появится через %s с"
+  "deepdarkhud.spawn_in": "Варден появится через %s с",
+  "deepdarkhud.sensor_relay": "Шум рядом услышит сенсор с крикуном"
 }
