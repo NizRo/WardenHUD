@@ -24,13 +24,6 @@
   "deepdarkhud.deaf_left": "Shrieker deaf for %s s",
   "deepdarkhud.opt_key": "Toggle key",
   "deepdarkhud.key_press": "Press a key",
-  "deepdarkhud.opt_trigger": "Show icon",
-  "deepdarkhud.trig_0": "Aim",
-  "deepdarkhud.trig_1": "Aim + RMB",
-  "deepdarkhud.trig_2": "Aim + LMB",
-  "deepdarkhud.trig_3": "Aim + swap hands",
-  "deepdarkhud.trig_4": "Aim + Shift + LMB",
-  "deepdarkhud.trig_5": "Aim + Shift + RMB",
   "deepdarkhud.opt_counter": "Shriek counter (by sounds)",
   "deepdarkhud.opt_volume": "Warden volume",
   "deepdarkhud.opt_link_sh": "Shrieker links",
@@ -42,5 +35,6 @@
   "deepdarkhud.sec": "s",
   "deepdarkhud.page": "Page",
   "deepdarkhud.counter_left": "Shrieks until Warden: %s",
-  "deepdarkhud.spawn_in": "Warden spawns in %s s"
+  "deepdarkhud.spawn_in": "Warden spawns in %s s",
+  "deepdarkhud.sensor_relay": "Noise nearby reaches a sensor with a shrieker"
 }
