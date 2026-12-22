@@ -89,7 +89,6 @@ public class DeepDarkHud implements ClientModInitializer {
         static boolean linkSensor = true;
         static int linkStyle = 1; /* 0 = метки, 1 = рамка */
         static int linkSeconds = 4;
-        static int trigger = 0; /* 0 наведение, 1 +ПКМ, 2 +ЛКМ, 3 +смена рук, 4 +Shift+ЛКМ, 5 +Shift+ПКМ */
         static int wardenVolume = 100; /* проценты */
         static String language = "ru";
         /* Растёт при каждом сохранении: по нему сбрасывается кэш подсказок. */
@@ -131,7 +130,6 @@ public class DeepDarkHud implements ClientModInitializer {
                 linkSensor = bool(p, "linkSensor", true);
                 linkStyle = num(p, "linkStyle", 1, 0, 1);
                 linkSeconds = num(p, "linkSeconds", 4, 1, 10);
-                trigger = num(p, "trigger", 0, 0, 5);
                 wardenVolume = num(p, "wardenVolume", 100, 0, 200);
                 language = "en".equals(p.getProperty("language")) ? "en" : "ru";
             } catch (IOException | RuntimeException e) {
@@ -153,7 +151,6 @@ public class DeepDarkHud implements ClientModInitializer {
             p.setProperty("linkSensor", String.valueOf(linkSensor));
             p.setProperty("linkStyle", String.valueOf(linkStyle));
             p.setProperty("linkSeconds", String.valueOf(linkSeconds));
-            p.setProperty("trigger", String.valueOf(trigger));
             p.setProperty("wardenVolume", String.valueOf(wardenVolume));
             p.setProperty("language", language);
             try (Writer w = Files.newBufferedWriter(file())) {
@@ -262,9 +259,7 @@ public class DeepDarkHud implements ClientModInitializer {
                         listening = !listening;
                         b.setMessage(keyLabel());
                     }).bounds(this.width / 2 - 100, top() + 44, 200, 20).build());
-                    cycle(3, () -> Lang.t("opt_trigger") + ": " + Lang.t("trig_" + Config.trigger),
-                            () -> Config.trigger = (Config.trigger + 1) % 6);
-                    toggle(4, "opt_sensor", () -> Config.sensorInfo, v -> Config.sensorInfo = v);
+                    toggle(3, "opt_sensor", () -> Config.sensorInfo, v -> Config.sensorInfo = v);
                 }
                 case 1 -> {
                     toggle(0, "opt_warden", () -> Config.wardenIcons, v -> Config.wardenIcons = v);
@@ -374,14 +369,16 @@ public class DeepDarkHud implements ClientModInitializer {
     private boolean soundHooked;
 
     /* Связи: что подсвечиваем после наведения на крикуна или сенсор. */
-    private final List<BlockPos> linkBlocks = new ArrayList<>();
+    private record Link(BlockPos pos, int color) {}
+
+    private final List<Link> linkBlocks = new ArrayList<>();
     private BlockPos linkSource;
-    private int linkGen, linkColor = CYAN;
+    private int linkGen;
     private long linkUntil;
 
     private final List<Warden> wardens = new ArrayList<>(); /* Вардены в 64 блоках, обновляется раз в 5 тиков */
     private List<Line> lines = List.of();
-    private record Key(BlockPos pos, BlockState state, Item item, Direction face, boolean attacking, boolean gate,
+    private record Key(BlockPos pos, BlockState state, Item item, Direction face, boolean attacking,
                        int gen, int shriekGen, int bucket, int rev) {}
     private Key lastKey;
     private int ticks, biomeTimer;
@@ -715,32 +712,56 @@ public class DeepDarkHud implements ClientModInitializer {
         spawnEnd = end;
     }
 
-    /* Связи: сенсоры, которые будят этого крикуна, или крикуны, которых будит этот сенсор. */
+    private void addLink(BlockPos pos, int color) {
+        Link link = new Link(pos, color);
+        if (linkBlocks.size() < 24 && !linkBlocks.contains(link)) linkBlocks.add(link);
+    }
+
+    /* Связи: сенсоры, которые будят этого крикуна (голубые), или крикуны этого сенсора (розовые),
+       а также соседние сенсоры с крикуном, которые услышат шум рядом (оранжевые). */
     private void rebuildLinks(Minecraft mc, BlockPos src, boolean srcIsShrieker) {
         linkBlocks.clear();
         if (srcIsShrieker) {
             for (BlockPos s : sensors) {
-                if (linkBlocks.size() < 24 && isSensor(mc.level.getBlockState(s)) && linked(mc, s, src)) linkBlocks.add(s);
+                if (isSensor(mc.level.getBlockState(s)) && linked(mc, s, src)) addLink(s, CYAN);
             }
-            linkColor = CYAN;
-        } else {
+            return;
+        }
+        for (BlockPos h : shriekers) {
+            if (linked(mc, src, h)) addLink(h, MAGENTA);
+        }
+        for (BlockPos other : neighborsWithShrieker(mc, src)) {
+            addLink(other, ORANGE);
             for (BlockPos h : shriekers) {
-                if (linkBlocks.size() < 24 && linked(mc, src, h)) linkBlocks.add(h);
+                if (linked(mc, other, h)) addLink(h, MAGENTA);
             }
-            linkColor = MAGENTA;
         }
     }
 
-    private static boolean triggerHeld(Minecraft mc) {
-        if (mc.screen != null) return false;
-        return switch (Config.trigger) {
-            case 1 -> mc.options.keyUse.isDown();
-            case 2 -> mc.options.keyAttack.isDown();
-            case 3 -> mc.options.keySwapOffhand.isDown();
-            case 4 -> mc.options.keyShift.isDown() && mc.options.keyAttack.isDown();
-            case 5 -> mc.options.keyShift.isDown() && mc.options.keyUse.isDown();
-            default -> true;
-        };
+    /* Сенсоры не передают сигнал друг другу: каждый слышит шум сам. Поэтому ищем другие сенсоры с крикуном,
+       до которых долетит шум рядом с этим сенсором (в двух блоках вокруг него). */
+    private List<BlockPos> neighborsWithShrieker(Minecraft mc, BlockPos sensor) {
+        List<BlockPos> found = new ArrayList<>();
+        for (BlockPos other : sensors) {
+            if (other.equals(sensor)) continue;
+            BlockState s = mc.level.getBlockState(other);
+            if (!isSensor(s)) continue;
+            int r = s.is(Blocks.CALIBRATED_SCULK_SENSOR) ? 16 : 8;
+            if (other.distSqr(sensor) > (r + 3) * (r + 3)) continue;
+            if (shriekers.stream().noneMatch(h -> linked(mc, other, h))) continue;
+            if (hearsAround(mc, other, r, sensor)) found.add(other);
+        }
+        return found;
+    }
+
+    private static boolean hearsAround(Minecraft mc, BlockPos listener, int r, BlockPos center) {
+        for (int dx = -2; dx <= 2; dx += 2) {
+            for (int dz = -2; dz <= 2; dz += 2) {
+                BlockPos p = center.offset(dx, 0, dz);
+                if (listener.distSqr(p) <= r * r && !occluded(mc, p, listener)) return true;
+            }
+        }
+        return false;
     }
 
     private void update(Minecraft mc) {
@@ -779,12 +800,10 @@ public class DeepDarkHud implements ClientModInitializer {
         boolean chest = state.getBlock() instanceof ChestBlock || state.getBlock() instanceof EnderChestBlock;
         boolean attacking = (attackTicks > 0 && pos.equals(attacked))
                 || (mc.screen == null && mc.options.keyAttack.isDown());
-        /* Выбранный способ показа значка; блоки в руке (то, что можно поставить) показываются просто по наведению. */
-        boolean gate = Config.trigger == 0 || triggerHeld(mc);
 
         /* Ничего не изменилось с прошлого раза: не пересчитываем (это и экономит FPS). */
         int bucket = activeShriekers > 0 ? (int) (gameTime / 2) : 0;
-        Key key = new Key(pos, state, held.getItem(), hit.getDirection(), attacking, gate, scanGen, shriekGen, bucket, Config.rev);
+        Key key = new Key(pos, state, held.getItem(), hit.getDirection(), attacking, scanGen, shriekGen, bucket, Config.rev);
         if (key.equals(lastKey)) return;
         lastKey = key;
         List<Line> out = new ArrayList<>();
@@ -795,27 +814,21 @@ public class DeepDarkHud implements ClientModInitializer {
             /* Крикуна можно ломать, если это не разбудит другого: сломанный сам он уже не закричит.
                Пока природный крикун кричит (он глух), ломать его безопасно: после крика все крикуны рядом
                на время замолкают, поэтому на это время всегда ✔. */
-            if (attacking || gate) {
-                brk = Config.deafTimer && isShrieking(mc, pos) && canSummon(mc, pos) ? false : dangerous(mc, pos, true);
-            }
-        } else if ((attacking || (gate && tool && !chest)) && state.getDestroySpeed(mc.level, pos) >= 0) {
+            brk = Config.deafTimer && isShrieking(mc, pos) && canSummon(mc, pos) ? false : dangerous(mc, pos, true);
+        } else if ((attacking || (tool && !chest)) && state.getDestroySpeed(mc.level, pos) >= 0) {
             brk = !state.is(BlockTags.DAMPENS_VIBRATIONS) && dangerous(mc, pos, true);
         }
         if (!attacking) {
             if (state.getBlock() instanceof ChestBlock) {
-                if (gate) {
-                    boolean bad = ChestBlock.isChestBlockedAt(mc.level, pos) || dangerous(mc, pos, false);
-                    if (state.getValue(ChestBlock.TYPE) != ChestType.SINGLE) {
-                        BlockPos other = pos.relative(ChestBlock.getConnectedDirection(state));
-                        bad |= ChestBlock.isChestBlockedAt(mc.level, other) || dangerous(mc, other, false);
-                    }
-                    use = bad;
+                boolean bad = ChestBlock.isChestBlockedAt(mc.level, pos) || dangerous(mc, pos, false);
+                if (state.getValue(ChestBlock.TYPE) != ChestType.SINGLE) {
+                    BlockPos other = pos.relative(ChestBlock.getConnectedDirection(state));
+                    bad |= ChestBlock.isChestBlockedAt(mc.level, other) || dangerous(mc, other, false);
                 }
+                use = bad;
             } else if (state.getBlock() instanceof EnderChestBlock) {
-                if (gate) {
-                    boolean blocked = mc.level.getBlockState(pos.above()).isRedstoneConductor(mc.level, pos.above());
-                    use = blocked || dangerous(mc, pos, false);
-                }
+                boolean blocked = mc.level.getBlockState(pos.above()).isRedstoneConductor(mc.level, pos.above());
+                use = blocked || dangerous(mc, pos, false);
             } else if (held.getItem() instanceof BlockItem item
                     && !item.getBlock().defaultBlockState().is(BlockTags.DAMPENS_VIBRATIONS)) {
                 BlockPos place = state.canBeReplaced() ? pos : pos.relative(hit.getDirection());
@@ -837,8 +850,13 @@ public class DeepDarkHud implements ClientModInitializer {
                         if (canSummon(mc, sh)) summon++;
                     }
                 }
-                out.add(all == 0 ? new Line(Lang.t("sensor_free"), GREEN)
-                        : new Line(String.format(Lang.t("sensor_linked"), all, summon), summon > 0 ? RED : YELLOW));
+                if (all > 0) {
+                    out.add(new Line(String.format(Lang.t("sensor_linked"), all, summon), summon > 0 ? RED : YELLOW));
+                } else if (!neighborsWithShrieker(mc, pos).isEmpty()) {
+                    out.add(new Line(Lang.t("sensor_relay"), RED));
+                } else {
+                    out.add(new Line(Lang.t("sensor_free"), GREEN));
+                }
             } else if (shriekerTarget) {
                 long n = sensors.stream().filter(s -> isSensor(mc.level.getBlockState(s)) && linked(mc, s, pos)).count();
                 out.add(new Line(String.format(Lang.t("shrieker_info"), n)
@@ -924,12 +942,13 @@ public class DeepDarkHud implements ClientModInitializer {
 
     private void drawLinks(GuiGraphics g, Cam cam) {
         if (linkBlocks.isEmpty() || gameTime >= linkUntil) return;
-        for (BlockPos p : linkBlocks) {
-            if (Config.linkStyle == 1 && drawFrame(g, cam, p, linkColor)) continue;
+        for (Link link : linkBlocks) {
+            BlockPos p = link.pos();
+            if (Config.linkStyle == 1 && drawFrame(g, cam, p, link.color())) continue;
             Spot c = project(cam, p.getX() + 0.5, p.getY() + 0.5, p.getZ() + 0.5, 96);
             if (c == null) continue;
             g.fill(c.x() - 4, c.y() - 4, c.x() + 5, c.y() + 5, 0xFF000000);
-            g.fill(c.x() - 3, c.y() - 3, c.x() + 4, c.y() + 4, linkColor);
+            g.fill(c.x() - 3, c.y() - 3, c.x() + 4, c.y() + 4, link.color());
         }
     }
 
